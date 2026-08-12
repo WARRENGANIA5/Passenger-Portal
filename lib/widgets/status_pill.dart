@@ -26,10 +26,6 @@ class StatusPill extends StatelessWidget {
     switch (status) {
       case VehicleStatus.enRoute:
         return StatusPill(label: status.label, color: AppColors.info);
-      case VehicleStatus.arriving:
-        return StatusPill(label: status.label, color: AppColors.warning);
-      case VehicleStatus.boarding:
-        return StatusPill(label: status.label, color: AppColors.accent);
       case VehicleStatus.inTransit:
         return StatusPill(label: status.label, color: AppColors.success);
     }

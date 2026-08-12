@@ -15,6 +15,12 @@ class PassengerManifestPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final manifest = context.watch<ManifestService>();
     final isWide = MediaQuery.sizeOf(context).width >= 900;
+    // Seat count (and thus row count) now follows the assigned vehicle's
+    // real capacity instead of a fixed grid, so the last row may be
+    // partial — derive rows from the actual seats rather than a constant.
+    final seatRows = manifest.seats.isEmpty
+        ? 0
+        : manifest.seats.map((s) => s.row).reduce((a, b) => a > b ? a : b) + 1;
 
     final statsRow = Row(
       children: [
@@ -66,14 +72,23 @@ class PassengerManifestPage extends StatelessWidget {
                       child: Text('DRIVER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
                     ),
                   ),
-                  for (var r = 0; r < ManifestService.rows; r++)
+                  for (var r = 0; r < seatRows; r++)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (var c = 0; c < ManifestService.columns; c++) ...[
-                            _SeatTile(seat: manifest.seats.firstWhere((s) => s.row == r && s.column == c)),
+                            () {
+                              final seatsHere = manifest.seats.where((s) => s.row == r && s.column == c);
+                              // Capacity may not fill the last row evenly
+                              // (e.g. 7 seats / 3 columns leaves one seat
+                              // in the final row) — keep the empty cell's
+                              // footprint so the grid stays aligned.
+                              return seatsHere.isEmpty
+                                  ? const SizedBox(width: 46, height: 46)
+                                  : _SeatTile(seat: seatsHere.first);
+                            }(),
                             if (c == 0) const SizedBox(width: 20) else const SizedBox(width: 10),
                           ],
                         ],
@@ -175,28 +190,36 @@ class _ManifestRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(seat.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
+    final manifest = context.read<ManifestService>();
+    return InkWell(
+      onDoubleTap: () => _showEditSeatDialog(context, manifest, seat),
+      borderRadius: BorderRadius.circular(8),
+      child: Tooltip(
+        message: 'Double-tap to rename or remove ${seat.passengerName}',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(seat.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(seat.passengerName ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+              ),
+              const Icon(Icons.check_circle, size: 16, color: AppColors.success),
+              const SizedBox(width: 4),
+              const Text('Boarded', style: TextStyle(fontSize: 12, color: AppColors.success, fontWeight: FontWeight.w600)),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(seat.passengerName ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-          ),
-          const Icon(Icons.check_circle, size: 16, color: AppColors.success),
-          const SizedBox(width: 4),
-          const Text('Boarded', style: TextStyle(fontSize: 12, color: AppColors.success, fontWeight: FontWeight.w600)),
-        ],
+        ),
       ),
     );
   }
@@ -225,8 +248,6 @@ class _SeatTile extends StatelessWidget {
         return AppColors.textMuted;
       case SeatStatus.reserved:
         return AppColors.warning;
-      case SeatStatus.selected:
-        return AppColors.primary;
     }
   }
 
@@ -236,11 +257,13 @@ class _SeatTile extends StatelessWidget {
     final selected = manifest.selectedSeatId == seat.id;
     final color = selected ? AppColors.primary : _color;
     final disabled = seat.status == SeatStatus.occupied || seat.status == SeatStatus.reserved;
+    final editable = seat.status == SeatStatus.occupied;
 
     return Tooltip(
-      message: seat.passengerName ?? seat.label,
+      message: editable ? '${seat.passengerName} (double-tap to change)' : seat.passengerName ?? seat.label,
       child: InkWell(
         onTap: disabled ? null : () => manifest.selectSeat(seat.id),
+        onDoubleTap: editable ? () => _showEditSeatDialog(context, manifest, seat) : null,
         borderRadius: BorderRadius.circular(10),
         child: Container(
           width: 46,
@@ -258,6 +281,78 @@ class _SeatTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+void _showEditSeatDialog(BuildContext context, ManifestService manifest, Seat seat) {
+  showDialog<void>(
+    context: context,
+    builder: (_) => _EditSeatDialog(manifest: manifest, seat: seat),
+  );
+}
+
+class _EditSeatDialog extends StatefulWidget {
+  const _EditSeatDialog({required this.manifest, required this.seat});
+  final ManifestService manifest;
+  final Seat seat;
+
+  @override
+  State<_EditSeatDialog> createState() => _EditSeatDialogState();
+}
+
+class _EditSeatDialogState extends State<_EditSeatDialog> {
+  late final _controller = TextEditingController(text: widget.seat.passengerName);
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<String?> Function() action) async {
+    setState(() => _busy = true);
+    final error = await action();
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? 'Seat ${widget.seat.label} updated.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Seat ${widget.seat.label}'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        enabled: !_busy,
+        decoration: const InputDecoration(labelText: 'Passenger name'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => _run(() => widget.manifest.clearSeat(widget.seat.id)),
+          child: const Text('Remove passenger'),
+        ),
+        FilledButton(
+          onPressed: _busy || _controller.text.trim().isEmpty
+              ? null
+              : () => _run(() => widget.manifest.renameSeat(widget.seat.id, _controller.text.trim())),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }
@@ -294,10 +389,26 @@ class _AssignSeatFormState extends State<_AssignSeatForm> {
         PrimaryButton(
           label: 'Confirm Seat',
           expand: false,
-          onPressed: () {
-            if (_controller.text.trim().isEmpty) return;
-            manifest.confirmSelection(_controller.text.trim());
-            _controller.clear();
+          onPressed: () async {
+            final name = _controller.text.trim();
+            if (name.isEmpty) return;
+            final messenger = ScaffoldMessenger.of(context);
+            final error = await manifest.confirmSelection(name);
+            // confirmSelection clears selectedSeatId immediately (before the
+            // Firestore write even finishes), which unmounts this whole form
+            // on the next frame — so `_controller` may already be gone by the
+            // time the await above resolves. `messenger` was captured before
+            // that happened and stays valid (it's tied to the page's own
+            // Scaffold, not this form), so the result must still be shown
+            // even when this form itself is no longer mounted — otherwise
+            // the passenger/driver taps "Confirm Seat" and never finds out
+            // whether boarding actually succeeded.
+            if (mounted) _controller.clear();
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(error ?? '$name added to the manifest for seat ${seat.label}.'),
+              ),
+            );
           },
         ),
       ],

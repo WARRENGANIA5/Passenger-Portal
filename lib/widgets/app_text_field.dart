@@ -16,6 +16,8 @@ class AppTextField extends StatelessWidget {
     this.maxLines = 1,
     this.readOnly = false,
     this.onTap,
+    this.onChanged,
+    this.autofocus = false,
   });
 
   final String label;
@@ -29,6 +31,8 @@ class AppTextField extends StatelessWidget {
   final int maxLines;
   final bool readOnly;
   final VoidCallback? onTap;
+  final ValueChanged<String>? onChanged;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +55,8 @@ class AppTextField extends StatelessWidget {
           maxLines: obscureText ? 1 : maxLines,
           readOnly: readOnly,
           onTap: onTap,
+          onChanged: onChanged,
+          autofocus: autofocus,
           validator: validator,
           decoration: InputDecoration(
             hintText: hintText,

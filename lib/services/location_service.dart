@@ -31,6 +31,10 @@ class LocationService extends ChangeNotifier {
     _status = LocationStatus.requesting;
     notifyListeners();
 
+    _watch();
+  }
+
+  void _watch() {
     _watchId = web.window.navigator.geolocation.watchPosition(
       ((web.GeolocationPosition pos) {
         _position = LatLng(pos.coords.latitude, pos.coords.longitude);
@@ -39,14 +43,44 @@ class LocationService extends ChangeNotifier {
         notifyListeners();
       }).toJS,
       ((web.GeolocationPositionError err) {
-        _status = LocationStatus.denied;
-        _error = err.code == web.GeolocationPositionError.PERMISSION_DENIED
-            ? 'Location permission denied. Allow location access in your browser to see your position.'
-            : err.message;
-        notifyListeners();
+        switch (err.code) {
+          case web.GeolocationPositionError.PERMISSION_DENIED:
+            _status = LocationStatus.denied;
+            _error = 'Location permission denied. Allow location access in your browser '
+                '(click the lock/site-info icon next to the address bar) to see your position.';
+            notifyListeners();
+            break;
+          case web.GeolocationPositionError.POSITION_UNAVAILABLE:
+            _status = LocationStatus.unavailable;
+            _error = 'Your device could not determine a location. Check that location '
+                "services are turned on in your computer's system settings (not just the "
+                'browser), then reload this page.';
+            notifyListeners();
+            break;
+          case web.GeolocationPositionError.TIMEOUT:
+            // A single slow GPS/Wi-Fi fix isn't a real failure — silently
+            // replace the stalled watch instead of leaving the user stuck.
+            stop();
+            _watch();
+            break;
+          default:
+            _status = LocationStatus.unavailable;
+            _error = err.message;
+            notifyListeners();
+        }
       }).toJS,
       web.PositionOptions(enableHighAccuracy: true, timeout: 10000, maximumAge: 5000),
     );
+  }
+
+  /// Re-requests location. `start()` only ever runs once (at app boot), so
+  /// without this, a denial is permanent in the UI even after the user
+  /// fixes it (re-allows the site in their browser's address-bar site
+  /// settings, or turns on their OS-level location toggle) — the status
+  /// would otherwise stay stuck on "denied" until a full page reload.
+  void retry() {
+    stop();
+    start();
   }
 
   void stop() {

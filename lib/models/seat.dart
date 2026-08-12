@@ -1,4 +1,4 @@
-enum SeatStatus { available, occupied, reserved, selected }
+enum SeatStatus { available, occupied, reserved }
 
 class Seat {
   const Seat({
@@ -8,6 +8,7 @@ class Seat {
     required this.column,
     this.status = SeatStatus.available,
     this.passengerName,
+    this.docId,
   });
 
   final String id;
@@ -17,7 +18,11 @@ class Seat {
   final SeatStatus status;
   final String? passengerName;
 
-  Seat copyWith({SeatStatus? status, String? passengerName}) {
+  /// Firestore document id of the `passengers` record occupying this seat,
+  /// so it can be edited or removed. Null when the seat has no passenger.
+  final String? docId;
+
+  Seat copyWith({SeatStatus? status, String? passengerName, String? docId}) {
     return Seat(
       id: id,
       label: label,
@@ -25,6 +30,7 @@ class Seat {
       column: column,
       status: status ?? this.status,
       passengerName: passengerName ?? this.passengerName,
+      docId: docId ?? this.docId,
     );
   }
 }

@@ -1,0 +1,1 @@
+{"flutter":{"platforms":{"android":{"default":{"projectId":"gsu-go-fleet","appId":"1:564637727828:android:a4fbd46822581d5f45c1c1","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"gsu-go-fleet","configurations":{"android":"1:564637727828:android:a4fbd46822581d5f45c1c1","web":"1:564637727828:web:66d145c23c9e9ec145c1c1"}}}}}}

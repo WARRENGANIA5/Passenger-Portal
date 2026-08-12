@@ -16,7 +16,7 @@ class _NavItem {
 
 const _navItems = [
   _NavItem('Dashboard', Icons.dashboard_outlined, Icons.dashboard),
-  _NavItem('Request Trip', Icons.add_road_outlined, Icons.add_road),
+  _NavItem('Service Vehicle Request', Icons.add_road_outlined, Icons.add_road),
   _NavItem('Track Vehicle', Icons.map_outlined, Icons.map),
   _NavItem('Manifest', Icons.event_seat_outlined, Icons.event_seat),
   _NavItem('Notifications', Icons.notifications_outlined, Icons.notifications),
@@ -204,8 +204,14 @@ class _SideRail extends StatelessWidget {
   }
 }
 
-void _logout(BuildContext context) {
-  context.read<AuthService>().logout();
+Future<void> _logout(BuildContext context) async {
+  // Must await signOut() before navigating — AuthService.currentUser is only
+  // cleared once Firebase's auth-state listener fires, so navigating to
+  // /login immediately bounces straight back to /dashboard for a moment
+  // (go_router's redirect still sees the user as logged in) before the
+  // listener catches up and the redirect re-evaluates correctly.
+  await context.read<AuthService>().logout();
+  if (!context.mounted) return;
   context.go('/login');
 }
 
@@ -293,7 +299,7 @@ class _BrandMark extends StatelessWidget {
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.15, color: AppColors.text),
               ),
               Text(
-                'Fleet Management Portal',
+                'Passenger Portal',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontWeight: FontWeight.w500, fontSize: 10.5, color: AppColors.textMuted),

@@ -1,29 +1,19 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
 
-/// Handles sign-in / registration state for the portal.
-///
-/// This is an in-memory stand-in so the app is fully usable without a
-/// backend. Swap the method bodies for Firebase Auth calls once
-/// `flutterfire configure` has been run for this project.
+/// Handles sign-in / registration state for the passenger portal, backed by
+/// Firebase Auth + the shared `users` Firestore collection used by the
+/// GSU.Go Admin dashboard.
 class AuthService extends ChangeNotifier {
   AuthService() {
-    // Seed one demo account so the login page has something to try.
-    _accounts['passenger@demo.com'] = _Account(
-      password: 'password123',
-      user: const AppUser(
-        id: 'demo-user',
-        fullName: 'Warren Gania',
-        email: 'passenger@demo.com',
-        phone: '+63 917 123 4567',
-        passengerIdNumber: 'GSU-00123',
-        homeAddress: 'Jordan, Guimaras',
-      ),
-    );
+    fb.FirebaseAuth.instance.authStateChanges().listen(_onAuthStateChanged);
   }
 
-  final Map<String, _Account> _accounts = {};
+  final _auth = fb.FirebaseAuth.instance;
+  final _db = FirebaseFirestore.instance;
 
   AppUser? _currentUser;
   AppUser? get currentUser => _currentUser;
@@ -32,19 +22,46 @@ class AuthService extends ChangeNotifier {
   bool _busy = false;
   bool get busy => _busy;
 
+  // Suppresses the authStateChanges listener while register() is writing
+  // the new user's Firestore doc — createUserWithEmailAndPassword signs
+  // the user in immediately, which would otherwise race register()'s own
+  // sign-out and briefly flash the dashboard before bouncing back to login.
+  bool _registering = false;
+
+  Future<void> _onAuthStateChanged(fb.User? user) async {
+    if (_registering) return;
+    if (user == null) {
+      _currentUser = null;
+      notifyListeners();
+      return;
+    }
+    final snap = await _db.collection('users').doc(user.uid).get();
+    if (!snap.exists || snap.data()?['role'] != 'Passenger') {
+      _currentUser = null;
+      notifyListeners();
+      return;
+    }
+    _currentUser = AppUser.fromFirestore(user.uid, user.email ?? '', snap.data()!);
+    notifyListeners();
+  }
+
   Future<String?> login({required String email, required String password, bool remember = false}) async {
     _setBusy(true);
-    await Future.delayed(const Duration(milliseconds: 600));
-    final normalized = email.trim().toLowerCase();
-    final account = _accounts[normalized];
-    _setBusy(false);
-
-    if (account == null) return 'No account found for that email.';
-    if (account.password != password) return 'Incorrect password.';
-
-    _currentUser = account.user;
-    notifyListeners();
-    return null;
+    try {
+      final cred = await _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+      final snap = await _db.collection('users').doc(cred.user!.uid).get();
+      if (!snap.exists || snap.data()?['role'] != 'Passenger') {
+        await _auth.signOut();
+        return 'This account is not registered as a passenger.';
+      }
+      _currentUser = AppUser.fromFirestore(cred.user!.uid, cred.user!.email ?? '', snap.data()!);
+      notifyListeners();
+      return null;
+    } on fb.FirebaseAuthException catch (e) {
+      return _friendlyAuthError(e);
+    } finally {
+      _setBusy(false);
+    }
   }
 
   /// Creates the account only — matches the reference flow where signing up
@@ -54,60 +71,92 @@ class AuthService extends ChangeNotifier {
     required String email,
     required String phone,
     required String password,
+    required String department,
   }) async {
     _setBusy(true);
-    await Future.delayed(const Duration(milliseconds: 700));
-    final normalized = email.trim().toLowerCase();
+    _registering = true;
+    try {
+      final cred = await _auth.createUserWithEmailAndPassword(email: email.trim(), password: password);
+      final uid = cred.user!.uid;
+      final today = DateTime.now().toIso8601String().substring(0, 10);
 
-    if (_accounts.containsKey(normalized)) {
+      await _db.collection('users').doc(uid).set({
+        'name': fullName.trim(),
+        'email': email.trim(),
+        'role': 'Passenger',
+        'department': department,
+        'status': 'Active',
+        'createdAt': today,
+        'phone': phone.trim(),
+        'passengerIdNumber': '',
+        'homeAddress': '',
+      });
+
+      await _auth.signOut();
+      return null;
+    } on fb.FirebaseAuthException catch (e) {
+      return _friendlyAuthError(e);
+    } finally {
+      _registering = false;
       _setBusy(false);
-      return 'An account with that email already exists.';
     }
-
-    final user = AppUser(
-      id: 'user-${DateTime.now().millisecondsSinceEpoch}',
-      fullName: fullName.trim(),
-      email: normalized,
-      phone: phone.trim(),
-    );
-    _accounts[normalized] = _Account(password: password, user: user);
-    _setBusy(false);
-    notifyListeners();
-    return null;
   }
 
   Future<String?> resetPassword(String email) async {
     _setBusy(true);
-    await Future.delayed(const Duration(milliseconds: 500));
-    final normalized = email.trim().toLowerCase();
-    _setBusy(false);
-
-    if (!_accounts.containsKey(normalized)) return 'No account found for that email.';
-    return null;
-  }
-
-  void updateProfile(AppUser updated) {
-    _currentUser = updated;
-    final account = _accounts[updated.email];
-    if (account != null) {
-      _accounts[updated.email] = _Account(password: account.password, user: updated);
+    try {
+      await _auth.sendPasswordResetEmail(email: email.trim());
+      return null;
+    } on fb.FirebaseAuthException catch (e) {
+      return _friendlyAuthError(e);
+    } finally {
+      _setBusy(false);
     }
+  }
+
+  Future<void> updateProfile(AppUser updated) async {
+    final uid = _currentUser?.id;
+    if (uid == null) return;
+    await _db.collection('users').doc(uid).update(updated.toProfileUpdate());
+    _currentUser = updated;
     notifyListeners();
   }
 
-  void logout() {
-    _currentUser = null;
+  /// Saved separately from [updateProfile] — mirrors the admin web dashboard,
+  /// which also writes `photoURL` as its own partial Firestore update rather
+  /// than bundling it into the full profile-details save.
+  Future<void> updateProfilePhoto(String dataUrl) async {
+    final uid = _currentUser?.id;
+    if (uid == null) return;
+    await _db.collection('users').doc(uid).update({'photoURL': dataUrl});
+    _currentUser = _currentUser?.copyWith(photoURL: dataUrl);
     notifyListeners();
+  }
+
+  Future<void> logout() async {
+    await _auth.signOut();
   }
 
   void _setBusy(bool value) {
     _busy = value;
     notifyListeners();
   }
-}
 
-class _Account {
-  _Account({required this.password, required this.user});
-  final String password;
-  final AppUser user;
+  String _friendlyAuthError(fb.FirebaseAuthException e) {
+    switch (e.code) {
+      case 'user-not-found':
+      case 'invalid-credential':
+        return 'No account found for that email.';
+      case 'wrong-password':
+        return 'Incorrect password.';
+      case 'email-already-in-use':
+        return 'An account with that email already exists.';
+      case 'weak-password':
+        return 'Password is too weak.';
+      case 'invalid-email':
+        return 'Enter a valid email address.';
+      default:
+        return e.message ?? 'Something went wrong. Please try again.';
+    }
+  }
 }

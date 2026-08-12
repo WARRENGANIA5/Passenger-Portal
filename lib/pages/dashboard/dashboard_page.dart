@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/trip_request.dart';
+import '../../models/vehicle.dart';
 import '../../services/auth_service.dart';
+import '../../services/location_service.dart';
 import '../../services/manifest_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/trip_service.dart';
@@ -26,6 +30,7 @@ class DashboardPage extends StatelessWidget {
     final manifest = context.watch<ManifestService>();
     final notifications = context.watch<NotificationService>();
     final vehicle = context.watch<VehicleService>().vehicle;
+    final myLocation = context.watch<LocationService>().position;
     final nextTrip = tripService.nextUpcomingTrip;
     final completedTrips = tripService.trips.where((t) => t.status == TripStatus.completed).length;
 
@@ -55,7 +60,7 @@ class DashboardPage extends StatelessWidget {
               final cards = <Widget>[
                 StatCard(
                   icon: Icons.event_available_outlined,
-                  label: 'Upcoming Trip',
+                  label: 'Next Trip',
                   value: nextTrip == null ? 'None' : DateFormat('MMM d, h:mm a').format(nextTrip.scheduledAt),
                 ),
                 StatCard(
@@ -104,17 +109,31 @@ class DashboardPage extends StatelessWidget {
                     ? _EmptyNextTrip(onRequest: () => context.go('/trip-request'))
                     : _NextTripDetails(trip: nextTrip),
               );
+              // Prefer the driver Admin assigned to *this trip* in Requisition
+              // & Approval (`assignedDriverName`) over the vehicle's own
+              // general-purpose `driver` field — a vehicle's regular driver
+              // and the driver approved for a specific trip aren't always
+              // the same person.
+              final approvedDriverName = nextTrip?.assignedDriverName ?? '';
               final vehicleCard = SectionCard(
                 title: 'Vehicle Status',
-                trailing: StatusPill.vehicle(vehicle.status),
+                trailing: StatusPill.vehicle(vehicleStatusForTrip(nextTrip?.status)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _InfoRow(icon: Icons.directions_car_outlined, label: 'Vehicle', value: '${vehicle.model} · ${vehicle.plateNumber}'),
                     const SizedBox(height: 10),
-                    _InfoRow(icon: Icons.person_outline, label: 'Driver', value: vehicle.driverName),
+                    _InfoRow(
+                      icon: Icons.person_outline,
+                      label: 'Driver',
+                      value: approvedDriverName.isNotEmpty ? approvedDriverName : vehicle.driverName,
+                    ),
                     const SizedBox(height: 10),
-                    _InfoRow(icon: Icons.timer_outlined, label: 'ETA', value: '${vehicle.etaMinutes} min · ${vehicle.speedKph.round()} km/h'),
+                    _InfoRow(
+                      icon: Icons.timer_outlined,
+                      label: 'ETA',
+                      value: vehicle.etaMinutes != null ? '${vehicle.etaMinutes} min · ${vehicle.speedKph?.round() ?? 0} km/h' : 'Calculating…',
+                    ),
                     const SizedBox(height: 16),
                     OutlinedButton.icon(
                       onPressed: () => context.go('/track-vehicle'),
@@ -150,6 +169,15 @@ class DashboardPage extends StatelessWidget {
           FadeInStagger(
             index: 6,
             child: SectionCard(
+              title: 'Location Preview',
+              trailing: TextButton(onPressed: () => context.go('/track-vehicle'), child: const Text('Open full map')),
+              child: _LocationPreviewMap(vehicle: vehicle, myLocation: myLocation),
+            ),
+          ),
+          const SizedBox(height: 20),
+          FadeInStagger(
+            index: 7,
+            child: SectionCard(
               title: 'Quick Actions',
               child: Wrap(
                 spacing: 12,
@@ -165,7 +193,7 @@ class DashboardPage extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           FadeInStagger(
-            index: 7,
+            index: 8,
             child: SectionCard(
               title: 'Recent Trips',
               trailing: TextButton(onPressed: () => context.go('/trip-request'), child: const Text('New request')),
@@ -182,6 +210,127 @@ class DashboardPage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A small, non-interactive map preview (vehicle + the passenger's own live
+/// location) — tapping it opens the full, interactive Track Vehicle page.
+/// Mirrors the "mini map card on the home screen" pattern from consumer
+/// ride apps like Google Maps/Grab.
+class _LocationPreviewMap extends StatelessWidget {
+  const _LocationPreviewMap({required this.vehicle, required this.myLocation});
+  final Vehicle vehicle;
+  final LatLng? myLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = [vehicle.position, ?myLocation];
+    final options = points.length > 1
+        ? MapOptions(
+            initialCameraFit: CameraFit.bounds(
+              bounds: LatLngBounds.fromPoints(points),
+              padding: const EdgeInsets.all(36),
+            ),
+            interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+          )
+        : MapOptions(
+            initialCenter: vehicle.position,
+            initialZoom: 14,
+            interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+          );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(
+        height: 200,
+        child: Stack(
+          children: [
+            FlutterMap(
+              options: options,
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
+                  userAgentPackageName: 'ph.edu.gsu.passenger_portal',
+                ),
+                MarkerLayer(
+                  markers: [
+                    if (vehicle.hasLocation)
+                      Marker(
+                        point: vehicle.position,
+                        width: 36,
+                        height: 36,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.primary,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: const Icon(Icons.directions_bus_filled_rounded, color: Colors.white, size: 18),
+                        ),
+                      ),
+                    if (myLocation != null)
+                      Marker(
+                        point: myLocation!,
+                        width: 20,
+                        height: 20,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 4)],
+                          ),
+                          padding: const EdgeInsets.all(3),
+                          child: const DecoratedBox(
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: Color(0xFF4285F4)),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            if (!vehicle.hasLocation)
+              Positioned(
+                left: 10,
+                top: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                  child: const Text(
+                    'Waiting for vehicle location…',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                  ),
+                ),
+              ),
+            Positioned.fill(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => context.go('/track-vehicle'),
+                  child: myLocation == null
+                      ? Align(
+                          alignment: Alignment.bottomLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                              child: const Text(
+                                'Getting your location…',
+                                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -245,16 +394,55 @@ class _InfoRow extends StatelessWidget {
   }
 }
 
-class _NextTripDetails extends StatelessWidget {
+class _NextTripDetails extends StatefulWidget {
   const _NextTripDetails({required this.trip});
   final TripRequest trip;
 
   @override
+  State<_NextTripDetails> createState() => _NextTripDetailsState();
+}
+
+class _NextTripDetailsState extends State<_NextTripDetails> {
+  bool _cancelling = false;
+
+  Future<void> _confirmCancel() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Cancel this trip request?'),
+        content: const Text('This cannot be undone. You\'ll need to submit a new request if you still need a ride.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep it')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Cancel trip', style: TextStyle(color: AppColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _cancelling = true);
+    try {
+      await context.read<TripService>().cancel(widget.trip.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Trip request cancelled.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not cancel — this trip may have already been processed by dispatch.')),
+      );
+    } finally {
+      if (mounted) setState(() => _cancelling = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final trip = widget.trip;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _RouteLine(pickup: trip.pickup, dropoff: trip.dropoff),
+        _InfoRow(icon: Icons.location_on_outlined, label: 'Place to be visited', value: trip.dropoff),
         const SizedBox(height: 16),
         Row(
           children: [
@@ -265,44 +453,32 @@ class _NextTripDetails extends StatelessWidget {
         const SizedBox(height: 10),
         Row(
           children: [
-            Expanded(child: _InfoRow(icon: Icons.airport_shuttle_outlined, label: 'Vehicle Type', value: trip.vehicleType.label)),
+            Expanded(
+              child: _InfoRow(
+                icon: Icons.airport_shuttle_outlined,
+                label: 'Vehicle Type',
+                value: trip.assignedVehicleType.isEmpty ? 'Pending assignment' : trip.assignedVehicleType,
+              ),
+            ),
             if (trip.notes.isNotEmpty)
               Expanded(child: _InfoRow(icon: Icons.notes_outlined, label: 'Notes', value: trip.notes)),
           ],
         ),
-      ],
-    );
-  }
-}
-
-class _RouteLine extends StatelessWidget {
-  const _RouteLine({required this.pickup, required this.dropoff});
-  final String pickup;
-  final String dropoff;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Column(
-          children: [
-            const Icon(Icons.circle, size: 10, color: AppColors.primary),
-            Container(width: 2, height: 28, color: AppColors.border),
-            const Icon(Icons.location_on, size: 14, color: AppColors.danger),
-          ],
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(pickup, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              const SizedBox(height: 22),
-              Text(dropoff, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            ],
+        // Self-cancel is only allowed by Firestore rules while the request
+        // is still Pending (unapproved) — once Admin approves/rejects it,
+        // the passenger can no longer revoke it themselves.
+        if (trip.status == TripStatus.pending) ...[
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: _cancelling ? null : _confirmCancel,
+              icon: const Icon(Icons.close, size: 18),
+              label: Text(_cancelling ? 'Cancelling…' : 'Cancel Trip Request'),
+              style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger, side: const BorderSide(color: AppColors.danger)),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -372,7 +548,7 @@ class _ActivityTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${trip.pickup} → ${trip.dropoff}',
+                  trip.dropoff,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppColors.text),

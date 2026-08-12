@@ -31,6 +31,30 @@
 
   <title>GSU Passenger Portal</title>
   <link rel="manifest" href="manifest.json">
+
+  <!--
+    Google Maps JavaScript API key. Restrict it in Google Cloud Console
+    (Credentials -> this key -> Application restrictions -> HTTP referrers)
+    to this site's domain so it can't be reused elsewhere if it ever leaks.
+  -->
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyD-K0uevkvjUHoOvazyVwcLEiSk5vD2we0" async></script>
+
+  <!--
+    Reverse geocoding helper for the Directions card's "From" field — turns
+    the passenger's GPS coordinates into a real street address the same way
+    Google Maps does, via the Geocoder that ships with the Maps JavaScript
+    API above (no separate REST call/key needed).
+  -->
+  <script>
+    window.gsuReverseGeocode = function (lat, lng) {
+      return new Promise(function (resolve) {
+        if (!window.google || !window.google.maps) { resolve(null); return; }
+        new google.maps.Geocoder().geocode({ location: { lat: lat, lng: lng } }, function (results, status) {
+          resolve(status === 'OK' && results && results.length > 0 ? results[0].formatted_address : null);
+        });
+      });
+    };
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>

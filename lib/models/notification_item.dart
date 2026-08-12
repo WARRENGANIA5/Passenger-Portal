@@ -1,4 +1,4 @@
-enum NotificationType { trip, vehicle, system, promo }
+enum NotificationType { trip, vehicle, message, traffic, system, promo }
 
 class NotificationItem {
   const NotificationItem({

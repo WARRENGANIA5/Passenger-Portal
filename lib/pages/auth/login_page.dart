@@ -37,14 +37,15 @@ class _AuthScreenState extends State<_AuthScreen> {
   final _signupFormKey = GlobalKey<FormState>();
   final _forgotFormKey = GlobalKey<FormState>();
 
-  final _emailController = TextEditingController(text: 'passenger@demo.com');
-  final _passwordController = TextEditingController(text: 'password123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _remember = false;
   bool _agreeTerms = false;
 
   final _signupNameController = TextEditingController();
   final _signupEmailController = TextEditingController();
   final _signupPhoneController = TextEditingController();
+  final _signupDepartmentController = TextEditingController();
   final _signupPasswordController = TextEditingController();
   final _signupConfirmController = TextEditingController();
   bool _signupAgreeTerms = false;
@@ -62,6 +63,7 @@ class _AuthScreenState extends State<_AuthScreen> {
     _signupNameController.dispose();
     _signupEmailController.dispose();
     _signupPhoneController.dispose();
+    _signupDepartmentController.dispose();
     _signupPasswordController.dispose();
     _signupConfirmController.dispose();
     _forgotEmailController.dispose();
@@ -115,6 +117,7 @@ class _AuthScreenState extends State<_AuthScreen> {
       email: _signupEmailController.text,
       phone: _signupPhoneController.text,
       password: _signupPasswordController.text,
+      department: _signupDepartmentController.text.trim(),
     );
     if (!mounted) return;
     if (error != null) {
@@ -125,6 +128,7 @@ class _AuthScreenState extends State<_AuthScreen> {
     setState(() {
       _signupNameController.clear();
       _signupPhoneController.clear();
+      _signupDepartmentController.clear();
       _signupPasswordController.clear();
       _signupConfirmController.clear();
       _signupAgreeTerms = false;
@@ -338,6 +342,14 @@ class _AuthScreenState extends State<_AuthScreen> {
             prefixIcon: Icons.phone_outlined,
             keyboardType: TextInputType.phone,
             validator: (v) => (v == null || v.trim().length < 7) ? 'Enter a valid phone number' : null,
+          ),
+          const SizedBox(height: 16),
+          AppTextField(
+            label: 'Department',
+            controller: _signupDepartmentController,
+            hintText: 'e.g. College of Engineering',
+            prefixIcon: Icons.apartment_outlined,
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your department' : null,
           ),
           const SizedBox(height: 16),
           AppTextField(

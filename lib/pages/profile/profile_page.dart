@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/auth_service.dart';
@@ -9,6 +13,11 @@ import '../../widgets/danger_button.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/responsive_page.dart';
 import '../../widgets/section_card.dart';
+
+// Just to reject obviously wrong files early.
+const _maxPhotoSourceBytes = 10 * 1024 * 1024;
+// Square px — kept small so the data URL fits comfortably in a Firestore doc.
+const _photoDimension = 200;
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -23,8 +32,9 @@ class _ProfilePageState extends State<ProfilePage> {
   late final TextEditingController _phoneController;
   late final TextEditingController _addressController;
   bool _tripUpdates = true;
-  bool _promotions = false;
   bool _saved = false;
+  bool _saving = false;
+  bool _photoSaving = false;
 
   @override
   void initState() {
@@ -34,7 +44,6 @@ class _ProfilePageState extends State<ProfilePage> {
     _phoneController = TextEditingController(text: user?.phone ?? '');
     _addressController = TextEditingController(text: user?.homeAddress ?? '');
     _tripUpdates = user?.notifyTripUpdates ?? true;
-    _promotions = user?.notifyPromotions ?? false;
   }
 
   @override
@@ -45,22 +54,97 @@ class _ProfilePageState extends State<ProfilePage> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthService>();
     final user = auth.currentUser;
     if (user == null) return;
-    auth.updateProfile(user.copyWith(
-      fullName: _nameController.text.trim(),
-      phone: _phoneController.text.trim(),
-      homeAddress: _addressController.text.trim(),
-      notifyTripUpdates: _tripUpdates,
-      notifyPromotions: _promotions,
-    ));
-    setState(() => _saved = true);
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _saved = false);
-    });
+    setState(() => _saving = true);
+    try {
+      await auth.updateProfile(user.copyWith(
+        fullName: _nameController.text.trim(),
+        phone: _phoneController.text.trim(),
+        homeAddress: _addressController.text.trim(),
+        notifyTripUpdates: _tripUpdates,
+      ));
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _saved = true;
+      });
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _saved = false);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save profile: $e')));
+    }
+  }
+
+  // Resizes/compresses the picked image client-side into a small square JPEG
+  // data URL, since there's no Firebase Storage bucket configured — the
+  // photo is stored directly on the user's Firestore doc instead. Mirrors
+  // the equivalent canvas-based crop in the admin web dashboard's Profile
+  // page.
+  Future<void> _pickPhoto() async {
+    final authService = context.read<AuthService>();
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, maxHeight: 2000);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not open the photo picker: $e')));
+      return;
+    }
+    if (file == null) return;
+
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _maxPhotoSourceBytes) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That image is too large. Please choose one under 10MB.')),
+      );
+      return;
+    }
+
+    setState(() => _photoSaving = true);
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) throw Exception('That file is not a readable image.');
+
+      final side = decoded.width < decoded.height ? decoded.width : decoded.height;
+      final cropped = img.copyCrop(
+        decoded,
+        x: (decoded.width - side) ~/ 2,
+        y: (decoded.height - side) ~/ 2,
+        width: side,
+        height: side,
+      );
+      final square = img.copyResize(cropped, width: _photoDimension, height: _photoDimension);
+      final jpg = img.encodeJpg(square, quality: 80);
+      final dataUrl = 'data:image/jpeg;base64,${base64Encode(jpg)}';
+
+      await authService.updateProfilePhoto(dataUrl);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile picture updated.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not update profile picture: $e')));
+    } finally {
+      if (mounted) setState(() => _photoSaving = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    // Must await signOut() before navigating — AuthService.currentUser is
+    // only cleared once Firebase's auth-state listener fires, so navigating
+    // to /login immediately (while still "logged in" as far as go_router's
+    // redirect logic is concerned) bounces straight back to /dashboard for a
+    // moment before the listener catches up.
+    await context.read<AuthService>().logout();
+    if (!mounted) return;
+    context.go('/login');
   }
 
   @override
@@ -72,10 +156,45 @@ class _ProfilePageState extends State<ProfilePage> {
     final identityCard = SectionCard(
       child: Column(
         children: [
-          CircleAvatar(
-            radius: 40,
-            backgroundColor: AppColors.primary,
-            child: Text(user.initials, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
+          GestureDetector(
+            onTap: _photoSaving ? null : _pickPhoto,
+            child: Tooltip(
+              message: 'Change profile picture',
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  CircleAvatar(
+                    radius: 40,
+                    backgroundColor: AppColors.primary,
+                    backgroundImage: user.photoURL.isNotEmpty
+                        ? MemoryImage(base64Decode(user.photoURL.split(',').last))
+                        : null,
+                    child: user.photoURL.isEmpty
+                        ? Text(user.initials, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800))
+                        : null,
+                  ),
+                  Positioned(
+                    bottom: -2,
+                    right: -2,
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      child: _photoSaving
+                          ? const Padding(
+                              padding: EdgeInsets.all(5),
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.camera_alt, size: 13, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 14),
           Text(user.fullName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
@@ -95,10 +214,7 @@ class _ProfilePageState extends State<ProfilePage> {
           DangerButton(
             label: 'Log out',
             icon: Icons.logout,
-            onPressed: () {
-              context.read<AuthService>().logout();
-              context.go('/login');
-            },
+            onPressed: _logout,
           ),
         ],
       ),
@@ -142,14 +258,6 @@ class _ProfilePageState extends State<ProfilePage> {
               activeThumbColor: AppColors.primary,
               onChanged: (v) => setState(() => _tripUpdates = v),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Promotions & news', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-              subtitle: const Text('Occasional offers and product updates', style: TextStyle(fontSize: 12)),
-              value: _promotions,
-              activeThumbColor: AppColors.primary,
-              onChanged: (v) => setState(() => _promotions = v),
-            ),
             const SizedBox(height: 20),
             Row(
               children: [
@@ -160,7 +268,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   const Spacer(),
                 ] else
                   const Spacer(),
-                PrimaryButton(label: 'Save Changes', expand: false, onPressed: _save),
+                PrimaryButton(label: 'Save Changes', expand: false, loading: _saving, onPressed: _save),
               ],
             ),
           ],

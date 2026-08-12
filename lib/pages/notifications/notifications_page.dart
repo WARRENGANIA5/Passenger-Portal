@@ -32,6 +32,12 @@ class NotificationsPage extends StatelessWidget {
                   icon: const Icon(Icons.done_all, size: 18),
                   label: const Text('Mark all as read'),
                 ),
+              if (items.isNotEmpty)
+                TextButton.icon(
+                  onPressed: service.clearAll,
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                  label: const Text('Clear all'),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -50,7 +56,11 @@ class NotificationsPage extends StatelessWidget {
                 : Column(
                     children: [
                       for (var i = 0; i < items.length; i++) ...[
-                        _NotificationTile(item: items[i], onTap: () => service.markAsRead(items[i].id)),
+                        _NotificationTile(
+                          item: items[i],
+                          onTap: () => service.markAsRead(items[i].id),
+                          onDelete: () => service.remove(items[i].id),
+                        ),
                         if (i != items.length - 1) const Divider(height: 1),
                       ],
                     ],
@@ -63,9 +73,10 @@ class NotificationsPage extends StatelessWidget {
 }
 
 class _NotificationTile extends StatelessWidget {
-  const _NotificationTile({required this.item, required this.onTap});
+  const _NotificationTile({required this.item, required this.onTap, required this.onDelete});
   final NotificationItem item;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
 
   IconData get _icon {
     switch (item.type) {
@@ -73,6 +84,10 @@ class _NotificationTile extends StatelessWidget {
         return Icons.route_outlined;
       case NotificationType.vehicle:
         return Icons.directions_car_outlined;
+      case NotificationType.message:
+        return Icons.chat_bubble_outline;
+      case NotificationType.traffic:
+        return Icons.warning_amber_outlined;
       case NotificationType.system:
         return Icons.info_outline;
       case NotificationType.promo:
@@ -86,6 +101,10 @@ class _NotificationTile extends StatelessWidget {
         return AppColors.info;
       case NotificationType.vehicle:
         return AppColors.accent;
+      case NotificationType.message:
+        return AppColors.primary;
+      case NotificationType.traffic:
+        return AppColors.warning;
       case NotificationType.system:
         return AppColors.textMuted;
       case NotificationType.promo:
@@ -138,6 +157,14 @@ class _NotificationTile extends StatelessWidget {
                 decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
               ),
             ],
+            const SizedBox(width: 4),
+            IconButton(
+              onPressed: onDelete,
+              icon: const Icon(Icons.close, size: 18),
+              color: AppColors.textMuted,
+              tooltip: 'Delete notification',
+              visualDensity: VisualDensity.compact,
+            ),
           ],
         ),
       ),

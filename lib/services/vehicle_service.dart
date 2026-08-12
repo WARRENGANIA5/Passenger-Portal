@@ -1,93 +1,68 @@
 import 'dart:async';
-import 'dart:math';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/vehicle.dart';
 
-/// Simulates a live vehicle feed so the Track Vehicle page has something to
-/// render without a real dispatch backend. Replace `_advance` with a
-/// Firestore stream listener once live GPS data is available.
+/// Read-only live view of the vehicle assigned to the passenger's
+/// confirmed trip, sourced from the same `vehicles` Firestore document the
+/// Driver app writes `lat`/`lng`, `speedKph`, `etaMinutes`, and
+/// `routeCoordinates` to.
 class VehicleService extends ChangeNotifier {
-  VehicleService() {
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _advance());
-  }
+  final _db = FirebaseFirestore.instance;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+  String? _vehicleId;
 
-  // A rough loop of waypoints around Guimaras Island (in the vicinity of the
-  // Main, Baterna, and Mosqueda campuses) used purely for the demo
-  // animation; not meant to represent an exact real route.
-  static const List<LatLng> _route = [
-    LatLng(10.6423, 122.5760),
-    LatLng(10.6512, 122.5834),
-    LatLng(10.6588, 122.5901),
-    LatLng(10.6650, 122.5978),
-    LatLng(10.6707, 122.6042),
-    LatLng(10.6590, 122.5910),
-  ];
+  static const LatLng _fallbackPosition = LatLng(10.6423, 122.5760);
 
-  int _routeIndex = 0;
-  final Random _random = Random();
-  late final Timer _timer;
-
-  Vehicle _vehicle = Vehicle(
-    id: 'veh-204',
-    plateNumber: 'GSU 204',
-    model: 'GSU Fleet Shuttle — Toyota Hiace GL Grandia',
-    driverName: 'Ramon Dela Cruz',
-    driverPhone: '+63 918 555 2210',
-    driverRating: 4.9,
-    position: _route.first,
-    headingDegrees: 0,
-    speedKph: 32,
-    etaMinutes: 12,
-    status: VehicleStatus.enRoute,
+  Vehicle _vehicle = const Vehicle(
+    id: '',
+    plateNumber: '—',
+    model: 'No vehicle assigned yet',
+    driverName: 'Driver',
+    position: _fallbackPosition,
+    hasLocation: false,
   );
 
   Vehicle get vehicle => _vehicle;
 
-  List<LatLng> get routePreview => _route;
+  List<LatLng> get routePreview =>
+      _vehicle.routeCoordinates.isNotEmpty ? _vehicle.routeCoordinates : [_vehicle.position];
 
-  void _advance() {
-    final nextIndex = (_routeIndex + 1) % _route.length;
-    final from = _route[_routeIndex];
-    final to = _route[nextIndex];
-    _routeIndex = nextIndex;
-
-    final newEta = max(1, _vehicle.etaMinutes - (1 + _random.nextInt(2)));
-    final newSpeed = 24 + _random.nextInt(20);
-
-    VehicleStatus status = _vehicle.status;
-    if (newEta <= 2) {
-      status = VehicleStatus.arriving;
-    } else if (newEta <= 6) {
-      status = VehicleStatus.inTransit;
-    } else {
-      status = VehicleStatus.enRoute;
+  void attachVehicle(String? vehicleId) {
+    if (vehicleId == _vehicleId) return;
+    _vehicleId = vehicleId;
+    _sub?.cancel();
+    if (vehicleId == null || vehicleId.isEmpty) {
+      notifyListeners();
+      return;
     }
-
-    _vehicle = _vehicle.copyWith(
-      position: to,
-      headingDegrees: _bearing(from, to),
-      speedKph: newSpeed.toDouble(),
-      etaMinutes: newEta == 1 ? 12 : newEta,
-      status: status,
-    );
-    notifyListeners();
-  }
-
-  double _bearing(LatLng from, LatLng to) {
-    final dLon = (to.longitude - from.longitude) * pi / 180;
-    final lat1 = from.latitude * pi / 180;
-    final lat2 = to.latitude * pi / 180;
-    final y = sin(dLon) * cos(lat2);
-    final x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon);
-    return (atan2(y, x) * 180 / pi + 360) % 360;
+    // `vehicleId` here is the trip's `vehicleID` field (a human-readable
+    // code like "V-001") set by Admin's Fleet dropdown — NOT the vehicle's
+    // Firestore document id, which is auto-generated. Every other place in
+    // the app (Admin's GIS Monitoring, Passenger Manifest, the Driver app)
+    // resolves a vehicle the same way: matching the `vehicleID` field, never
+    // `.doc(vehicleId)`. Looking it up by document id here always missed,
+    // so the passenger's Dashboard/Track Vehicle screens stayed stuck on the
+    // "No vehicle assigned yet" placeholder even for an Approved trip with a
+    // real vehicle attached.
+    _sub = _db
+        .collection('vehicles')
+        .where('vehicleID', isEqualTo: vehicleId)
+        .snapshots()
+        .listen((snap) {
+      if (snap.docs.isEmpty) return;
+      final doc = snap.docs.first;
+      _vehicle = Vehicle.fromFirestore(doc.id, doc.data());
+      notifyListeners();
+    });
   }
 
   @override
   void dispose() {
-    _timer.cancel();
+    _sub?.cancel();
     super.dispose();
   }
 }

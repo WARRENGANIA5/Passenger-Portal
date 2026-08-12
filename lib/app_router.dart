@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import 'pages/auth/login_page.dart';
 import 'pages/auth/register_page.dart';
+import 'pages/chat/chat_page.dart';
 import 'pages/dashboard/dashboard_page.dart';
 import 'pages/legal/privacy_policy_page.dart';
 import 'pages/legal/terms_page.dart';
@@ -31,6 +32,7 @@ GoRouter buildRouter(AuthService authService) {
       GoRoute(path: '/register', builder: (context, state) => const RegisterPage()),
       GoRoute(path: '/terms', builder: (context, state) => const TermsPage()),
       GoRoute(path: '/privacy', builder: (context, state) => const PrivacyPolicyPage()),
+      GoRoute(path: '/chat', builder: (context, state) => const ChatPage()),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) => AppShell(navigationShell: navigationShell),
         branches: [

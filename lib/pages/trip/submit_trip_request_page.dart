@@ -3,8 +3,6 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import '../../constants/campuses.dart';
-import '../../models/trip_request.dart';
 import '../../services/trip_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_text_field.dart';
@@ -21,34 +19,29 @@ class SubmitTripRequestPage extends StatefulWidget {
 
 class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
   final _formKey = GlobalKey<FormState>();
-  final _pickupOtherController = TextEditingController();
-  final _dropoffOtherController = TextEditingController();
-  final _notesController = TextEditingController();
+  final _departmentController = TextEditingController();
+  final _requisitionerController = TextEditingController();
+  final _positionController = TextEditingController();
+  final _contactController = TextEditingController();
   final _passengerController = TextEditingController(text: '1');
+  final _placeController = TextEditingController();
+  final _purposeController = TextEditingController();
 
-  String? _pickup;
-  String? _dropoff;
   DateTime? _date;
   TimeOfDay? _time;
-  VehicleType _vehicleType = VehicleType.sedan;
   bool _submitted = false;
+  bool _submitting = false;
 
   @override
   void dispose() {
-    _pickupOtherController.dispose();
-    _dropoffOtherController.dispose();
-    _notesController.dispose();
+    _departmentController.dispose();
+    _requisitionerController.dispose();
+    _positionController.dispose();
+    _contactController.dispose();
     _passengerController.dispose();
+    _placeController.dispose();
+    _purposeController.dispose();
     super.dispose();
-  }
-
-  String? _resolve(String? selection, TextEditingController otherController) {
-    if (selection == null) return null;
-    if (selection == otherLocationOption) {
-      final custom = otherController.text.trim();
-      return custom.isEmpty ? null : custom;
-    }
-    return selection;
   }
 
   Future<void> _pickDate() async {
@@ -66,16 +59,8 @@ class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
     if (picked != null) setState(() => _time = picked);
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    final pickup = _resolve(_pickup, _pickupOtherController);
-    final dropoff = _resolve(_dropoff, _dropoffOtherController);
-    if (pickup == null || dropoff == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please specify both a pickup and a drop-off location.')),
-      );
-      return;
-    }
     if (_date == null || _time == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please choose a date and time.')),
@@ -84,27 +69,52 @@ class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
     }
 
     final scheduledAt = DateTime(_date!.year, _date!.month, _date!.day, _time!.hour, _time!.minute);
-    context.read<TripService>().submit(
-          pickup: pickup,
-          dropoff: dropoff,
-          scheduledAt: scheduledAt,
-          passengerCount: int.tryParse(_passengerController.text) ?? 1,
-          vehicleType: _vehicleType,
-          notes: _notesController.text.trim(),
-        );
+    if (scheduledAt.isBefore(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please choose a date and time in the future.')),
+      );
+      return;
+    }
 
-    setState(() => _submitted = true);
-    _pickupOtherController.clear();
-    _dropoffOtherController.clear();
-    _notesController.clear();
-    _passengerController.text = '1';
-    setState(() {
-      _pickup = null;
-      _dropoff = null;
-      _date = null;
-      _time = null;
-      _vehicleType = VehicleType.sedan;
-    });
+    setState(() => _submitting = true);
+    try {
+      await context.read<TripService>().submit(
+            department: _departmentController.text.trim(),
+            requisitionerName: _requisitionerController.text.trim(),
+            positionDesignation: _positionController.text.trim(),
+            contactNumber: _contactController.text.trim(),
+            passengerCount: int.tryParse(_passengerController.text) ?? 1,
+            placeToVisit: _placeController.text.trim(),
+            purpose: _purposeController.text.trim(),
+            scheduledAt: scheduledAt,
+          );
+      if (!mounted) return;
+
+      setState(() {
+        _submitting = false;
+        _submitted = true;
+      });
+      _positionController.clear();
+      _passengerController.text = '1';
+      _placeController.clear();
+      _purposeController.clear();
+      setState(() {
+        _date = null;
+        _time = null;
+      });
+      // This page's route stays alive across tab switches (StatefulShellRoute
+      // keeps each branch mounted), so without this the success banner would
+      // otherwise linger indefinitely and reappear stale on a later visit.
+      Future.delayed(const Duration(seconds: 6), () {
+        if (mounted) setState(() => _submitted = false);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not submit trip request: $e')),
+      );
+    }
   }
 
   @override
@@ -117,10 +127,10 @@ class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Submit a Trip Request', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+          const Text('Service Vehicle Request', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
           const Text(
-            'Fill in your pickup and drop-off details to request a ride.',
+            'Fill in the details below to request a service vehicle.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 14),
           ),
           const SizedBox(height: 24),
@@ -147,28 +157,73 @@ class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
               ),
             ),
           SectionCard(
-            title: 'Trip Details',
+            title: 'Vehicle Request Details',
             child: Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _CampusLocationField(
-                    label: 'Pickup location',
-                    icon: Icons.trip_origin,
-                    value: _pickup,
-                    otherController: _pickupOtherController,
-                    onChanged: (v) => setState(() => _pickup = v),
-                    validator: (v) => v == null ? 'Select a pickup location' : null,
+                  AppTextField(
+                    label: 'Department/Office',
+                    controller: _departmentController,
+                    hintText: 'e.g. College of Engineering',
+                    prefixIcon: Icons.apartment_outlined,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your department/office' : null,
                   ),
                   const SizedBox(height: 18),
-                  _CampusLocationField(
-                    label: 'Drop-off location',
-                    icon: Icons.location_on_outlined,
-                    value: _dropoff,
-                    otherController: _dropoffOtherController,
-                    onChanged: (v) => setState(() => _dropoff = v),
-                    validator: (v) => v == null ? 'Select a drop-off location' : null,
+                  AppTextField(
+                    label: 'Name of Requisitioner',
+                    controller: _requisitionerController,
+                    hintText: 'Full name',
+                    prefixIcon: Icons.person_outline,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the requisitioner\'s name' : null,
+                  ),
+                  const SizedBox(height: 18),
+                  AppTextField(
+                    label: 'Position/Designation',
+                    controller: _positionController,
+                    hintText: 'e.g. Administrative Officer II',
+                    prefixIcon: Icons.badge_outlined,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the position and designation' : null,
+                  ),
+                  const SizedBox(height: 18),
+                  AppTextField(
+                    label: 'Contact Number',
+                    controller: _contactController,
+                    hintText: 'e.g. 09171234567',
+                    prefixIcon: Icons.call_outlined,
+                    keyboardType: TextInputType.phone,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a contact number' : null,
+                  ),
+                  const SizedBox(height: 18),
+                  AppTextField(
+                    label: 'Estimated Number of Passengers',
+                    controller: _passengerController,
+                    hintText: '1',
+                    prefixIcon: Icons.people_outline,
+                    keyboardType: TextInputType.number,
+                    validator: (v) {
+                      final n = int.tryParse(v ?? '');
+                      if (n == null || n < 1 || n > 60) return 'Enter 1-60 passengers';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 18),
+                  AppTextField(
+                    label: 'Place to be visited',
+                    controller: _placeController,
+                    hintText: 'e.g. Guimaras Provincial Capitol',
+                    prefixIcon: Icons.location_on_outlined,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the place to be visited' : null,
+                  ),
+                  const SizedBox(height: 18),
+                  AppTextField(
+                    label: 'Purpose',
+                    controller: _purposeController,
+                    hintText: 'e.g. Official travel for the Extension Program',
+                    prefixIcon: Icons.notes_outlined,
+                    maxLines: 3,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the purpose of travel' : null,
                   ),
                   const SizedBox(height: 18),
                   LayoutBuilder(builder: (context, constraints) {
@@ -186,114 +241,14 @@ class _SubmitTripRequestPageState extends State<SubmitTripRequestPage> {
                       ],
                     );
                   }),
-                  const SizedBox(height: 18),
-                  LayoutBuilder(builder: (context, constraints) {
-                    final stacked = constraints.maxWidth < 480;
-                    final passengers = AppTextField(
-                      label: 'Number of passengers',
-                      controller: _passengerController,
-                      hintText: '1',
-                      prefixIcon: Icons.people_outline,
-                      keyboardType: TextInputType.number,
-                      validator: (v) {
-                        final n = int.tryParse(v ?? '');
-                        if (n == null || n < 1 || n > 12) return 'Enter 1-12 passengers';
-                        return null;
-                      },
-                    );
-                    final vehicleDropdown = Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Vehicle type',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text)),
-                        const SizedBox(height: 6),
-                        DropdownButtonFormField<VehicleType>(
-                          initialValue: _vehicleType,
-                          items: VehicleType.values
-                              .map((v) => DropdownMenuItem(value: v, child: Text(v.label)))
-                              .toList(),
-                          onChanged: (v) => setState(() => _vehicleType = v ?? _vehicleType),
-                        ),
-                      ],
-                    );
-                    if (stacked) {
-                      return Column(children: [passengers, const SizedBox(height: 18), vehicleDropdown]);
-                    }
-                    return Row(
-                      children: [
-                        Expanded(child: passengers),
-                        const SizedBox(width: 16),
-                        Expanded(child: vehicleDropdown),
-                      ],
-                    );
-                  }),
-                  const SizedBox(height: 18),
-                  AppTextField(
-                    label: 'Additional notes (optional)',
-                    controller: _notesController,
-                    hintText: 'e.g. Traveling with luggage, wheelchair access needed',
-                    prefixIcon: Icons.notes_outlined,
-                    maxLines: 3,
-                  ),
                   const SizedBox(height: 28),
-                  PrimaryButton(label: 'Submit Trip Request', icon: Icons.send_outlined, onPressed: _submit),
+                  PrimaryButton(label: 'Submit Service Vehicle Request', icon: Icons.send_outlined, loading: _submitting, onPressed: _submit),
                 ],
               ),
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _CampusLocationField extends StatelessWidget {
-  const _CampusLocationField({
-    required this.label,
-    required this.icon,
-    required this.value,
-    required this.otherController,
-    required this.onChanged,
-    this.validator,
-  });
-
-  final String label;
-  final IconData icon;
-  final String? value;
-  final TextEditingController otherController;
-  final ValueChanged<String?> onChanged;
-  final String? Function(String?)? validator;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text)),
-        const SizedBox(height: 6),
-        DropdownButtonFormField<String>(
-          initialValue: value,
-          validator: validator,
-          decoration: InputDecoration(
-            hintText: 'Select a campus or other location',
-            prefixIcon: Icon(icon, size: 20),
-          ),
-          items: [
-            ...gsuCampuses.map((c) => DropdownMenuItem(value: c, child: Text(c))),
-            const DropdownMenuItem(value: otherLocationOption, child: Text(otherLocationOption)),
-          ],
-          onChanged: onChanged,
-        ),
-        if (value == otherLocationOption) ...[
-          const SizedBox(height: 12),
-          AppTextField(
-            label: 'Specify location',
-            controller: otherController,
-            hintText: 'e.g. Jordan Wharf, Guimaras',
-            prefixIcon: Icons.edit_location_alt_outlined,
-          ),
-        ],
-      ],
     );
   }
 }
