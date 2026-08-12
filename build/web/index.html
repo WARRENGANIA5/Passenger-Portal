@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+  <base href="/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Guimaras State University Transportation &amp; Fleet Management System — Passenger Portal for the Main, Baterna, and Mosqueda campuses.">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="GSU Passenger Portal">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>GSU Passenger Portal</title>
+  <link rel="manifest" href="manifest.json">
+
+  <!--
+    Google Maps JavaScript API key. Restrict it in Google Cloud Console
+    (Credentials -> this key -> Application restrictions -> HTTP referrers)
+    to this site's domain so it can't be reused elsewhere if it ever leaks.
+  -->
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyD-K0uevkvjUHoOvazyVwcLEiSk5vD2we0" async></script>
+
+  <!--
+    Reverse geocoding helper for the Directions card's "From" field — turns
+    the passenger's GPS coordinates into a real street address the same way
+    Google Maps does, via the Geocoder that ships with the Maps JavaScript
+    API above (no separate REST call/key needed).
+  -->
+  <script>
+    window.gsuReverseGeocode = function (lat, lng) {
+      return new Promise(function (resolve) {
+        if (!window.google || !window.google.maps) { resolve(null); return; }
+        new google.maps.Geocoder().geocode({ location: { lat: lat, lng: lng } }, function (results, status) {
+          resolve(status === 'OK' && results && results.length > 0 ? results[0].formatted_address : null);
+        });
+      });
+    };
+  </script>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
